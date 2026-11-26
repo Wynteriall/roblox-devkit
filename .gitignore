@@ -2,3 +2,6 @@
 Thumbs.db
 *.tmp
 *.log
+.env
+.env.*
+.scratch/phase1-smoke/
