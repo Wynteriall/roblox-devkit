@@ -1,0 +1,13 @@
+Packages/
+ServerPackages/
+dist/
+.tools/
+sourcemap.json
+roblox.yml
+*.rbxl.lock
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

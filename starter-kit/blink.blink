@@ -1,0 +1,16 @@
+option ClientOutput = "src/shared/Generated/Net/Client.luau"
+option ServerOutput = "src/shared/Generated/Net/Server.luau"
+option TypesOutput = "src/shared/Generated/Net/Types.luau"
+option Casing = Pascal
+option WriteValidations = true
+
+struct PingPayload {
+    Seq: u32,
+}
+
+event Ping {
+    From: Client,
+    Type: Reliable,
+    Call: SingleSync,
+    Data: PingPayload,
+}

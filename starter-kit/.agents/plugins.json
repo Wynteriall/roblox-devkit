@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "path": "C:/Users/Ivan/Projects/roblox-devkit/plugins",
+      "include_only": [
+        "roblox-devkit"
+      ]
+    }
+  ]
+}

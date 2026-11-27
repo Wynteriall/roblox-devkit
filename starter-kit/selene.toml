@@ -1,0 +1,5 @@
+std = "roblox+devkit"
+exclude = ["src/shared/Generated/**", "Packages/**", "ServerPackages/**"]
+
+[lints]
+shadowing = "allow"

@@ -1,0 +1,16 @@
+{
+  "safety-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/hooks/safety-gate.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

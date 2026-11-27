@@ -1,0 +1,32 @@
+# Creator ID is injected automatically by scripts/new-mvp.ps1
+[creator]
+type = "user"
+id = 0
+
+[codegen]
+style = "nested"
+strip_extensions = true
+typescript = false
+
+[inputs.ui]
+path = "assets/ui/**/*"
+output_path = "src/shared/Generated/Assets"
+bleed = true
+
+[inputs.pbr]
+path = "assets/pbr/**/*"
+output_path = "src/shared/Generated/Assets"
+bleed = false
+
+[inputs.vfx]
+path = "assets/vfx/**/*"
+output_path = "src/shared/Generated/Assets"
+bleed = true
+
+[inputs.audio]
+path = "assets/audio/**/*"
+output_path = "src/shared/Generated/Assets"
+
+[inputs.animations]
+path = "assets/animations/**/*"
+output_path = "src/shared/Generated/Assets"

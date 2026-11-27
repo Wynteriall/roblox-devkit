@@ -1,0 +1,8 @@
+{
+  "languageMode": "strict",
+  "aliases": {
+    "shared": "./src/shared",
+    "packages": "./Packages",
+    "serverpackages": "./ServerPackages"
+  }
+}
