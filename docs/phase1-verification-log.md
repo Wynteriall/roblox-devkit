@@ -2,7 +2,7 @@
 
 - **Date**: 2026-11-27
 - **Environment**: Windows 11 · PowerShell `5.1.26100.9818` · Roblox Studio (`version-8d7a1009c17e4ff8`, Private Experience `universeId: 10776313947` / `placeId: 107212663331272`) · Account `userId: 4313371825` (ID-verified: `2,000` audio uploads/month)
-- **Spec Reference**: [environment-spec.md](./architecture/environment-spec.md) (§3 & §7 Phase 1)
+- **Spec Reference**: [environment-spec.md](./architecture/environment-spec.md) (§3 & §7 Phase 1) — *Note: all §4 adjustments below have been folded into `environment-spec.md` and ADRs 0005–0007, and `scripts/setup-human-wizard.sh` was migrated to native PowerShell 5.1 (`scripts/setup-human-wizard.ps1`); treat `environment-spec.md` as the sole live spec and this file as historical Phase 1 evidence.*
 - **Overall Result**: **6 / 6 Verification Spikes PASSED** · `scripts/setup-workstation.ps1` verified idempotent (`6.8s` re-run, `exit 0`)
 
 ---

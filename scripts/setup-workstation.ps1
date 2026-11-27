@@ -2,15 +2,26 @@
 .SYNOPSIS
     Idempotent Windows 11 ($0) workstation toolchain installer and PATH auditor for roblox-devkit.
 .DESCRIPTION
-    1. Audits and unshadows ~/.local/bin/{rojo,lune}.exe so ~/.rokit/bin takes precedence.
-    2. Installs/verifies pinned Rokit tools globally (testing 1Axen/blink@0.18.9 with automatic fallback to red-blox/zap@0.6.29 only if broken).
-    3. Installs Blender LTS (4.5 via winget) and installs/enables rokoko-studio-live-blender, RBXMonkey (Cautioned/Blender-Animations-Plugin), and blender-mcp addon (never Roblox/roblox-blender-plugin).
-    4. Installs portable Material Maker and rfxgen into %LOCALAPPDATA%\roblox-devkit-tools and adds them to User PATH.
-    5. Verifies node, uv, uvx, ffmpeg, git, and python on PATH.
+    Enforces the Lean Kit Rule: by default installs/verifies ONLY the Core Toolchain:
+      1. Audits and unshadows ~/.local/bin/{rojo,lune}.exe so ~/.rokit/bin takes precedence.
+      2. Installs/verifies all 10 pinned Rokit tools globally (including locked Blink 0.18.9).
+      3. Installs Blender LTS 4.5 (via winget) and installs/enables the pinned ahujasid/blender-mcp addon
+         (never Roblox/roblox-blender-plugin).
+      4. Verifies core prerequisites on PATH (node, uv, uvx, ffmpeg, git, python, blender).
+
+    Optional pillar kits are installed ONLY when explicitly requested:
+      -WithPbrTools    Install portable Material Maker 1.8 (SHA-256 verified)
+      -WithAudioTools  Install portable rfxgen 5.0 CLI (SHA-256 verified)
+      -WithAnimAddons  Install Blender addons Rokoko v1-4-4 + RBXMonkey 3.1.3 (SHA-256 verified)
+      -All             Install Core + all optional pillar kits
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipBlenderInstall
+    [switch]$SkipBlenderInstall,
+    [switch]$WithPbrTools,
+    [switch]$WithAudioTools,
+    [switch]$WithAnimAddons,
+    [switch]$All
 )
 
 Set-StrictMode -Version Latest
@@ -18,6 +29,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+if ($All) {
+    $WithPbrTools = $true
+    $WithAudioTools = $true
+    $WithAnimAddons = $true
+}
+
+$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $ToolsRoot = Join-Path $env:LOCALAPPDATA 'roblox-devkit-tools'
 $DownloadsDir = Join-Path $ToolsRoot 'downloads'
 $UserHome = $env:USERPROFILE
@@ -25,16 +43,26 @@ $LocalBin = Join-Path $UserHome '.local\bin'
 $RokitBin = Join-Path $UserHome '.rokit\bin'
 $BackupDir = Join-Path $UserHome '.local\shadowed-backup'
 
+# Pinned release URLs and verified SHA-256 checksums
+$BlenderMcpCommit = '7f31a4623cafac7441ba9b97e67a8787b9069ee2'
+$BlenderMcpAddonUrl = "https://raw.githubusercontent.com/ahujasid/blender-mcp/$BlenderMcpCommit/addon.py"
+$BlenderMcpAddonSha256 = '8F94E20BCE81CA83A0B422D931CC4271CC0740F60EEAC6BC812ED2B85CE9DDA4'
+
 $MaterialMakerVersion = '1.8'
 $MaterialMakerUrl = "https://github.com/RodZill4/material-maker/releases/download/$MaterialMakerVersion/material_maker_1_8_windows.zip"
+$MaterialMakerSha256 = '4DC604A09B8F2143F429AABA42E0829A83137C4E8B0D91B79D610C542C5EE9FF'
+
 $RfxgenVersion = '5.0'
 $RfxgenUrl = "https://github.com/raysan5/rfxgen/releases/download/$RfxgenVersion/rfxgen_v5.0_win_x64.zip"
+$RfxgenSha256 = 'E634162B460FC7B6F893505842CCE316812AF2E9F8E7F570814A4A6E9B5CD28F'
 
 $RokokoVersion = 'v1-4-4'
 $RokokoUrl = "https://github.com/Rokoko/rokoko-studio-live-blender/archive/refs/tags/$RokokoVersion.zip"
+$RokokoSha256 = '70D7631E2116F773BD7539501C335462116D256A912CF619DFCBCB348E34948A'
+
 $RbxMonkeyVersion = '3.1.3'
 $RbxMonkeyUrl = "https://github.com/Cautioned/Blender-Animations-Plugin/releases/download/$RbxMonkeyVersion/rbx_anims_v3.1.3.zip"
-$BlenderMcpAddonUrl = "https://raw.githubusercontent.com/ahujasid/blender-mcp/main/addon.py"
+$RbxMonkeySha256 = '83B4D29659963A2D552CB3069B27436C4C6409CE154E1CF484F1FEC1127A9F2F'
 
 $Summary = New-Object System.Collections.Generic.List[string]
 
@@ -47,6 +75,12 @@ function Write-Ok {
     param([string]$Msg)
     Write-Host "  [OK] $Msg" -ForegroundColor Green
     $Summary.Add("[OK] $Msg")
+}
+
+function Write-Skip {
+    param([string]$Msg)
+    Write-Host "  [SKIP] $Msg" -ForegroundColor DarkGray
+    $Summary.Add("[SKIP] $Msg")
 }
 
 function Write-WarnLine {
@@ -65,6 +99,25 @@ function Ensure-Directory {
 function Normalize-PathEntry {
     param([string]$Entry)
     return $Entry.Trim().TrimEnd('\')
+}
+
+function Invoke-NativeChecked {
+    param(
+        [string]$Exe,
+        [string[]]$Arguments
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    return [pscustomobject]@{
+        ExitCode = $code
+        Output   = @($output | ForEach-Object { $_.ToString() })
+    }
 }
 
 function Update-UserPath {
@@ -119,22 +172,49 @@ function Update-UserPath {
         [Environment]::SetEnvironmentVariable('Path', $newUserPath, 'User')
     }
 
-    # Refresh current session PATH (User first, then Machine, preserving uniqueness)
+    # Refresh current session PATH matching standard Windows order (Machine first, then User)
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $env:Path = "$newUserPath;$machinePath"
+    if ([string]::IsNullOrWhiteSpace($machinePath)) {
+        $env:Path = $newUserPath
+    } else {
+        $env:Path = "$machinePath;$newUserPath"
+    }
 }
 
-function Download-IfMissing {
+function Download-VerifiedFile {
     param(
         [string]$Url,
-        [string]$DestPath
+        [string]$DestPath,
+        [string]$ExpectedSha256
     )
     Ensure-Directory (Split-Path -Parent $DestPath)
     if (Test-Path -LiteralPath $DestPath) {
-        return
+        $existingHash = (Get-FileHash -LiteralPath $DestPath -Algorithm SHA256).Hash
+        if ($existingHash.Equals($ExpectedSha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return
+        }
+        Write-WarnLine "Cached file hash mismatch for $DestPath (got $existingHash); re-downloading..."
+        Remove-Item -LiteralPath $DestPath -Force
     }
+
+    $tmpPath = "$DestPath.tmp"
+    if (Test-Path -LiteralPath $tmpPath) {
+        Remove-Item -LiteralPath $tmpPath -Force
+    }
+
     Write-Host "  Downloading $Url ..." -ForegroundColor DarkGray
-    Invoke-WebRequest -Uri $Url -OutFile $DestPath -UseBasicParsing -Headers @{ 'User-Agent' = 'roblox-devkit-setup' }
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $tmpPath -UseBasicParsing -Headers @{ 'User-Agent' = 'roblox-devkit-setup' }
+        $actualHash = (Get-FileHash -LiteralPath $tmpPath -Algorithm SHA256).Hash
+        if (-not $actualHash.Equals($ExpectedSha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "SHA-256 mismatch for $Url. Expected: $ExpectedSha256, Actual: $actualHash"
+        }
+        Move-Item -LiteralPath $tmpPath -Destination $DestPath -Force
+    } finally {
+        if (Test-Path -LiteralPath $tmpPath) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Find-BlenderExe {
@@ -179,12 +259,12 @@ foreach ($shadowName in @('rojo.exe', 'lune.exe')) {
 }
 
 Update-UserPath -EnsurePresent @($RokitBin) -MustPrecedeEntry $RokitBin -BeforeEntry $LocalBin
-Write-Ok "User PATH ordered with $RokitBin ahead of $LocalBin"
+Write-Ok "User PATH ordered with $RokitBin ahead of $LocalBin (session PATH: Machine -> User)"
 
 # ==============================================================================
-# 2. Pinned Rokit Tools (with Blink Windows 11 test + Zap fallback)
+# 2. Pinned Rokit Tools (Core -- all 10 tools including locked Blink 0.18.9)
 # ==============================================================================
-Write-Section "2. Pinned Rokit Toolchain"
+Write-Section "2. Pinned Rokit Toolchain (Core)"
 
 $rokitCmd = Get-Command 'rokit' -ErrorAction SilentlyContinue
 if (-not $rokitCmd) {
@@ -199,6 +279,7 @@ $rokitCoreTools = @(
     @{ Alias = 'luau-lsp';            Spec = 'JohnnyMorganz/luau-lsp@1.70.1' },
     @{ Alias = 'wally';               Spec = 'UpliftGames/wally@0.3.2' },
     @{ Alias = 'wally-package-types'; Spec = 'JohnnyMorganz/wally-package-types@1.7.0' },
+    @{ Alias = 'blink';               Spec = '1Axen/blink@0.18.9' },
     @{ Alias = 'darklua';             Spec = 'seaofvoices/darklua@0.19.0' },
     @{ Alias = 'asphalt';             Spec = 'jackTabsCode/asphalt@2.0.2' }
 )
@@ -223,9 +304,9 @@ function Ensure-RokitGlobalTool {
     }
 
     Write-Host "  Installing Rokit global $Spec ..." -ForegroundColor DarkGray
-    $out = & rokit add --global --force $Spec $Alias 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        Write-WarnLine "Rokit add failed for ${Spec}: $($out -join ' ')"
+    $res = Invoke-NativeChecked -Exe 'rokit' -Arguments @('add', '--global', '--force', $Spec, $Alias)
+    if ($res.ExitCode -ne 0) {
+        Write-WarnLine "Rokit add failed for ${Spec}: $($res.Output -join ' ')"
         return $false
     }
     Write-Ok "Installed Rokit global $Alias ($Spec)"
@@ -239,50 +320,26 @@ foreach ($tool in $rokitCoreTools) {
     }
 }
 
-# Blink primary test on Windows 11; fallback to Zap ONLY if Blink fails to install or run
-$blinkOk = Ensure-RokitGlobalTool -Alias 'blink' -Spec '1Axen/blink@0.18.9'
-if ($blinkOk) {
-    $blinkVer = & (Join-Path $RokitBin 'blink.exe') --version 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        Write-Ok "Blink Windows 11 smoke check passed: $($blinkVer -join ' ')"
-    } else {
-        Write-WarnLine "Blink installed but failed --version (exit $LASTEXITCODE): $($blinkVer -join ' ')"
-        $blinkOk = $false
-    }
-}
-if (-not $blinkOk) {
-    Write-WarnLine "Falling back to red-blox/zap@0.6.29"
-    $zapOk = Ensure-RokitGlobalTool -Alias 'zap' -Spec 'red-blox/zap@0.6.29'
-    if (-not $zapOk) {
-        throw "Both 1Axen/blink@0.18.9 and fallback red-blox/zap@0.6.29 failed to install."
-    }
-    $zapVer = & (Join-Path $RokitBin 'zap.exe') --version 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Fallback zap failed --version: $($zapVer -join ' ')"
-    }
-    Write-Ok "Fallback Zap verified: $($zapVer -join ' ')"
-}
-
-# Confirm rojo and lune resolve to ~/.rokit/bin
-foreach ($binName in @('rojo', 'lune', 'selene', 'stylua', 'luau-lsp', 'wally', 'wally-package-types', 'darklua', 'asphalt')) {
+foreach ($tool in $rokitCoreTools) {
+    $binName = $tool.Alias
     $resolved = (Get-Command $binName -ErrorAction Stop).Source
     if (-not $resolved.StartsWith($RokitBin, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "PATH shadow detected: $binName resolved to $resolved instead of $RokitBin"
     }
 }
-Write-Ok "Verified all Rokit shims resolve cleanly to $RokitBin"
+Write-Ok "Verified all 10 Rokit shims resolve cleanly to $RokitBin"
 
 # ==============================================================================
-# 3. Blender LTS + Rokoko + RBXMonkey + blender-mcp Addons
+# 3. Blender LTS + Pinned blender-mcp Addon (Core) + Opt-In Anim Addons
 # ==============================================================================
-Write-Section "3. Blender LTS & Addons (No Roblox/roblox-blender-plugin)"
+Write-Section "3. Blender LTS & Pinned Addons (No Roblox/roblox-blender-plugin)"
 
 $blenderExe = Find-BlenderExe
 if (-not $blenderExe -and -not $SkipBlenderInstall) {
     Write-Host "  Installing Blender LTS 4.5 via winget ..." -ForegroundColor DarkGray
-    & winget install --id BlenderFoundation.Blender.LTS.4.5 --exact --silent --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) {
-        throw "winget failed to install BlenderFoundation.Blender.LTS.4.5 (exit $LASTEXITCODE)"
+    $res = Invoke-NativeChecked -Exe 'winget' -Arguments @('install', '--id', 'BlenderFoundation.Blender.LTS.4.5', '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+    if ($res.ExitCode -ne 0) {
+        throw "winget failed to install BlenderFoundation.Blender.LTS.4.5 (exit $($res.ExitCode)): $($res.Output -join ' ')"
     }
     $blenderExe = Find-BlenderExe
 }
@@ -293,36 +350,45 @@ if (-not $blenderExe) {
 
 $blenderDir = Split-Path -Parent $blenderExe
 Update-UserPath -EnsurePresent @($blenderDir)
-$blenderVerLine = (& $blenderExe --version 2>&1 | Select-Object -First 1)
+$blenderVerRes = Invoke-NativeChecked -Exe $blenderExe -Arguments @('--version')
+$blenderVerLine = ($blenderVerRes.Output | Select-Object -First 1)
 Write-Ok "Blender ready: $blenderVerLine ($blenderExe)"
 
-# Download addons (NEVER Roblox/roblox-blender-plugin)
-$rokokoRawZip = Join-Path $DownloadsDir "rokoko-studio-live-blender-$RokokoVersion.zip"
-$rokokoCleanZip = Join-Path $DownloadsDir "rokoko_studio_live_blender_$RokokoVersion.zip"
-$rbxMonkeyZip = Join-Path $DownloadsDir "rbx_anims_v$RbxMonkeyVersion.zip"
+# Core addon: pinned ahujasid/blender-mcp commit matching uvx mcp-for-blender==2.3.3
 $blenderMcpPy = Join-Path $DownloadsDir "blender_mcp_addon.py"
+Download-VerifiedFile -Url $BlenderMcpAddonUrl -DestPath $blenderMcpPy -ExpectedSha256 $BlenderMcpAddonSha256
 
-Download-IfMissing -Url $RokokoUrl -DestPath $rokokoRawZip
-Download-IfMissing -Url $RbxMonkeyUrl -DestPath $rbxMonkeyZip
-Download-IfMissing -Url $BlenderMcpAddonUrl -DestPath $blenderMcpPy
+$addonSpecs = New-Object System.Collections.Generic.List[string]
+$addonSpecs.Add("blender_mcp|$blenderMcpPy")
 
-# Repack Rokoko source archive so top-level module folder is valid Python identifier (no hyphens)
-if (-not (Test-Path -LiteralPath $rokokoCleanZip)) {
-    $tmpStage = Join-Path $DownloadsDir 'rokoko_stage'
-    if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force }
-    Expand-Archive -LiteralPath $rokokoRawZip -DestinationPath $tmpStage -Force
-    $innerDir = Get-ChildItem -LiteralPath $tmpStage -Directory | Select-Object -First 1
-    if (-not $innerDir) { throw "Unexpected Rokoko archive layout in $rokokoRawZip" }
-    $renamedDir = Join-Path $tmpStage 'rokoko_studio_live_blender'
-    Rename-Item -LiteralPath $innerDir.FullName -NewName 'rokoko_studio_live_blender'
-    Compress-Archive -Path $renamedDir -DestinationPath $rokokoCleanZip -Force
-    Remove-Item -LiteralPath $tmpStage -Recurse -Force
+if ($WithAnimAddons) {
+    $rokokoRawZip = Join-Path $DownloadsDir "rokoko-studio-live-blender-$RokokoVersion.zip"
+    $rokokoCleanZip = Join-Path $DownloadsDir "rokoko_studio_live_blender_$RokokoVersion.zip"
+    $rbxMonkeyZip = Join-Path $DownloadsDir "rbx_anims_v$RbxMonkeyVersion.zip"
+
+    Download-VerifiedFile -Url $RokokoUrl -DestPath $rokokoRawZip -ExpectedSha256 $RokokoSha256
+    Download-VerifiedFile -Url $RbxMonkeyUrl -DestPath $rbxMonkeyZip -ExpectedSha256 $RbxMonkeySha256
+
+    if (-not (Test-Path -LiteralPath $rokokoCleanZip)) {
+        $tmpStage = Join-Path $DownloadsDir 'rokoko_stage'
+        if (Test-Path -LiteralPath $tmpStage) { Remove-Item -LiteralPath $tmpStage -Recurse -Force }
+        Expand-Archive -LiteralPath $rokokoRawZip -DestinationPath $tmpStage -Force
+        $innerDir = Get-ChildItem -LiteralPath $tmpStage -Directory | Select-Object -First 1
+        if (-not $innerDir) { throw "Unexpected Rokoko archive layout in $rokokoRawZip" }
+        $renamedDir = Join-Path $tmpStage 'rokoko_studio_live_blender'
+        Rename-Item -LiteralPath $innerDir.FullName -NewName 'rokoko_studio_live_blender'
+        Compress-Archive -Path $renamedDir -DestinationPath $rokokoCleanZip -Force
+        Remove-Item -LiteralPath $tmpStage -Recurse -Force
+    }
+    $addonSpecs.Add("rokoko|$rokokoCleanZip")
+    $addonSpecs.Add("roblox_animations|$rbxMonkeyZip")
+} else {
+    Write-Skip "Optional Blender anim addons (Rokoko, RBXMonkey) not requested -- pass -WithAnimAddons when a game needs Blender rig retargeting"
 }
 
 $addonInstallerPy = Join-Path $ToolsRoot 'install_blender_addons.py'
 $pythonScript = @'
 import bpy
-import os
 import sys
 import zipfile
 import addon_utils
@@ -330,8 +396,7 @@ import addon_utils
 argv = sys.argv
 if "--" not in argv:
     raise SystemExit("Missing -- args")
-args = argv[argv.index("--") + 1:]
-rokoko_zip, rbxmonkey_zip, blendermcp_py = args[0], args[1], args[2]
+specs = argv[argv.index("--") + 1:]
 
 def is_enabled(substr):
     for mod in addon_utils.modules():
@@ -369,27 +434,28 @@ def install_legacy_or_extension(filepath, match_hint):
         bpy.ops.preferences.addon_install(overwrite=True, filepath=filepath)
         addon_utils.modules_refresh()
         after = {m.__name__ for m in addon_utils.modules()}
-        new_mods = list(after - before)
+        new_mods = sorted(after - before)
         target = None
         for m in new_mods:
             if match_hint.lower() in m.lower():
                 target = m
                 break
-        if not target and new_mods:
-            target = new_mods[0]
         if not target:
-            for m in after:
+            for m in sorted(after):
                 if match_hint.lower() in m.lower():
                     target = m
                     break
         if not target:
-            raise RuntimeError(f"Could not locate installed module for {match_hint} from {filepath}")
+            raise RuntimeError(
+                f"Could not match installed module for hint '{match_hint}' from {filepath}. "
+                f"New modules discovered: {new_mods}"
+            )
         bpy.ops.preferences.addon_enable(module=target)
         print(f"INSTALLED_ADDON:{match_hint}:{target}")
 
-install_legacy_or_extension(rokoko_zip, "rokoko")
-install_legacy_or_extension(rbxmonkey_zip, "roblox_animations")
-install_legacy_or_extension(blendermcp_py, "blender_mcp")
+for spec in specs:
+    hint, path = spec.split("|", 1)
+    install_legacy_or_extension(path, hint)
 
 # Assert Roblox/roblox-blender-plugin is NOT enabled
 forbidden = is_enabled("roblox_blender_plugin") or is_enabled("rbx_studio_plugin")
@@ -399,71 +465,91 @@ if forbidden:
 bpy.ops.wm.save_userpref()
 print("ALL_ADDONS_SAVED")
 '@
-Set-Content -LiteralPath $addonInstallerPy -Value $pythonScript -Encoding UTF8
+[System.IO.File]::WriteAllText($addonInstallerPy, $pythonScript, $Utf8NoBom)
 
-$blenderAddonOut = & $blenderExe --background --python-exit-code 1 --python $addonInstallerPy -- $rokokoCleanZip $rbxMonkeyZip $blenderMcpPy 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-Host ($blenderAddonOut -join "`n") -ForegroundColor Red
-    throw "Blender addon installation failed (exit $LASTEXITCODE)"
+$blenderArgs = @('--background', '--python-exit-code', '1', '--python', $addonInstallerPy, '--') + $addonSpecs.ToArray()
+$blenderAddonRes = Invoke-NativeChecked -Exe $blenderExe -Arguments $blenderArgs
+if ($blenderAddonRes.ExitCode -ne 0) {
+    Write-Host ($blenderAddonRes.Output -join "`n") -ForegroundColor Red
+    throw "Blender addon installation failed (exit $($blenderAddonRes.ExitCode))"
 }
-foreach ($line in $blenderAddonOut) {
+foreach ($line in $blenderAddonRes.Output) {
     if ($line -match '^(ALREADY_ENABLED|INSTALLED_EXT|INSTALLED_ADDON|ALL_ADDONS_SAVED)') {
         Write-Ok "Blender addon: $line"
     }
 }
 
 # ==============================================================================
-# 4. Material Maker (Portable)
+# 4. Optional Pillar Kits (Lean Kit Rule -- install only when requested)
 # ==============================================================================
-Write-Section "4. Material Maker ($MaterialMakerVersion)"
+Write-Section "4. Optional Pillar Kits (Material Maker / rfxgen)"
 
-$mmDir = Join-Path $ToolsRoot 'material-maker'
-$mmZip = Join-Path $DownloadsDir "material_maker_$MaterialMakerVersion.zip"
-$mmExe = $null
-if (Test-Path -LiteralPath $mmDir) {
-    $mmExe = Get-ChildItem -Path $mmDir -Filter 'material_maker.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($WithPbrTools) {
+    $mmDir = Join-Path $ToolsRoot 'material-maker'
+    $mmZip = Join-Path $DownloadsDir "material_maker_$MaterialMakerVersion.zip"
+    $mmExe = $null
+    if (Test-Path -LiteralPath $mmDir) {
+        $mmExe = Get-ChildItem -Path $mmDir -Filter 'material_maker.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $mmExe) {
+        Download-VerifiedFile -Url $MaterialMakerUrl -DestPath $mmZip -ExpectedSha256 $MaterialMakerSha256
+        Ensure-Directory $mmDir
+        Expand-Archive -LiteralPath $mmZip -DestinationPath $mmDir -Force
+        $mmExe = Get-ChildItem -Path $mmDir -Filter 'material_maker.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $mmExe) {
+        throw "material_maker.exe not found inside $mmDir"
+    }
+    Update-UserPath -EnsurePresent @($mmExe.DirectoryName)
+    Write-Ok "Material Maker ready: $($mmExe.FullName)"
+} else {
+    $existingMm = Get-Command 'material_maker' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existingMm) {
+        Write-Ok "Material Maker already present on PATH: $($existingMm.Source)"
+    } else {
+        Write-Skip "Material Maker not requested -- pass -WithPbrTools when a game needs procedural .ptex PBR generation"
+    }
 }
-if (-not $mmExe) {
-    Download-IfMissing -Url $MaterialMakerUrl -DestPath $mmZip
-    Ensure-Directory $mmDir
-    Expand-Archive -LiteralPath $mmZip -DestinationPath $mmDir -Force
-    $mmExe = Get-ChildItem -Path $mmDir -Filter 'material_maker.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+
+if ($WithAudioTools) {
+    $rfxDir = Join-Path $ToolsRoot 'rfxgen'
+    $rfxZip = Join-Path $DownloadsDir "rfxgen_$RfxgenVersion.zip"
+    $rfxExe = $null
+    if (Test-Path -LiteralPath $rfxDir) {
+        $rfxExe = Get-ChildItem -Path $rfxDir -Filter 'rfxgen.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $rfxExe) {
+        Download-VerifiedFile -Url $RfxgenUrl -DestPath $rfxZip -ExpectedSha256 $RfxgenSha256
+        Ensure-Directory $rfxDir
+        Expand-Archive -LiteralPath $rfxZip -DestinationPath $rfxDir -Force
+        $rfxExe = Get-ChildItem -Path $rfxDir -Filter 'rfxgen.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $rfxExe) {
+        throw "rfxgen.exe not found inside $rfxDir"
+    }
+    Update-UserPath -EnsurePresent @($rfxExe.DirectoryName)
+    Write-Ok "rfxgen ready: $($rfxExe.FullName)"
+} else {
+    $existingRfx = Get-Command 'rfxgen' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existingRfx) {
+        Write-Ok "rfxgen already present on PATH: $($existingRfx.Source)"
+    } else {
+        Write-Skip "rfxgen not requested -- pass -WithAudioTools when a game needs synthesized procedural SFX"
+    }
 }
-if (-not $mmExe) {
-    throw "material_maker.exe not found inside $mmDir"
-}
-Update-UserPath -EnsurePresent @($mmExe.DirectoryName)
-Write-Ok "Material Maker ready: $($mmExe.FullName)"
 
 # ==============================================================================
-# 5. rfxgen CLI (Portable)
+# 5. Verify Core Prerequisites on PATH
 # ==============================================================================
-Write-Section "5. rfxgen ($RfxgenVersion)"
+Write-Section "5. Verify Core Tools on PATH"
 
-$rfxDir = Join-Path $ToolsRoot 'rfxgen'
-$rfxZip = Join-Path $DownloadsDir "rfxgen_$RfxgenVersion.zip"
-$rfxExe = $null
-if (Test-Path -LiteralPath $rfxDir) {
-    $rfxExe = Get-ChildItem -Path $rfxDir -Filter 'rfxgen.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+$requiredCmds = New-Object System.Collections.Generic.List[string]
+foreach ($c in @('node', 'uv', 'uvx', 'ffmpeg', 'git', 'python', 'blender')) {
+    $requiredCmds.Add($c)
 }
-if (-not $rfxExe) {
-    Download-IfMissing -Url $RfxgenUrl -DestPath $rfxZip
-    Ensure-Directory $rfxDir
-    Expand-Archive -LiteralPath $rfxZip -DestinationPath $rfxDir -Force
-    $rfxExe = Get-ChildItem -Path $rfxDir -Filter 'rfxgen.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-}
-if (-not $rfxExe) {
-    throw "rfxgen.exe not found inside $rfxDir"
-}
-Update-UserPath -EnsurePresent @($rfxExe.DirectoryName)
-Write-Ok "rfxgen ready: $($rfxExe.FullName)"
+if ($WithPbrTools)   { $requiredCmds.Add('material_maker') }
+if ($WithAudioTools) { $requiredCmds.Add('rfxgen') }
 
-# ==============================================================================
-# 6. Verify Core Prerequisites on PATH (node, uv, uvx, ffmpeg, git, python)
-# ==============================================================================
-Write-Section "6. Verify Core Tools on PATH"
-
-$requiredCmds = @('node', 'uv', 'uvx', 'ffmpeg', 'git', 'python', 'blender', 'material_maker', 'rfxgen')
 foreach ($cmdName in $requiredCmds) {
     $found = Get-Command $cmdName -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $found) {
@@ -473,5 +559,5 @@ foreach ($cmdName in $requiredCmds) {
 }
 
 Write-Section "Setup Complete"
-Write-Host "All workstation toolchain checks passed. Re-open terminals to pick up updated User PATH." -ForegroundColor Green
+Write-Host "Workstation toolchain checks passed. Re-open terminals to pick up updated User PATH." -ForegroundColor Green
 exit 0
