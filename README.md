@@ -29,12 +29,12 @@ What `new-mvp.ps1` does automatically:
 
 If you already created and opened the project folder in Antigravity:
 1. Copy everything from `C:\Users\Ivan\Projects\roblox-devkit\starter-kit\` into the target folder (skipping `.git`, `Packages`, `ServerPackages`, `dist`, `.tools`, `sourcemap.json`, `roblox.yml`, `wally.lock`).
-2. Confirm `.agents/plugins.json` points to:
+2. Update `.agents/plugins.json` with your local forward-slash absolute path to `<roblox-devkit>/plugins` (`scripts/verify.ps1` validates this path):
    ```json
    {
      "entries": [
        {
-         "path": "C:/Users/Ivan/Projects/roblox-devkit/plugins",
+         "path": "<ABSOLUTE_PATH_TO_ROBLOX_DEVKIT>/plugins",
          "include_only": ["roblox-devkit"]
        }
      ]
@@ -68,6 +68,7 @@ powershell -ExecutionPolicy Bypass -File C:\Users\Ivan\Projects\roblox-devkit\sc
 | `scripts/new-mvp.ps1` | Scaffolds and verifies a new 1-Week MVP workspace. |
 | `scripts/setup-workstation.ps1` | Idempotent Windows 11 Core toolchain installer (plus opt-in `-WithPbrTools`, `-WithAudioTools`, `-WithAnimAddons`, `-All`). |
 | `scripts/setup-human-wizard.ps1` | Interactive PowerShell 5.1 wizard for human-only credentials, Studio setup, and MCP cutover. |
-| `scripts/check-repo.ps1` | Automated repo guardrail (BOM, JSON, PS1 AST, `__STUDIO_DEV__`, pinning). |
+| `scripts/check-repo.ps1` | Automated repo guardrail (BOM, JSON, PS1 AST, `__STUDIO_DEV__`, pinning, `validate-plugin.mjs`, offline `starter-kit/` checks); wired into `.githooks/pre-commit`. |
+| `scripts/test-starter-kit.ps1` | Fast cached end-to-end verifier for `starter-kit/` edits (`verify.ps1` + `build-release.ps1` + `audit_rbxl.luau`). |
 | `scripts/validate-plugin.mjs` | Offline schema and frontmatter validator for `plugins/roblox-devkit`. |
 | `docs/architecture/environment-spec.md` | Canonical build spec and architecture reference. |

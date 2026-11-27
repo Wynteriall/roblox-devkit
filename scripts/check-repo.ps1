@@ -9,10 +9,14 @@
       4. Valid JSON syntax on all *.json files (excluding .scratch/).
       5. No bare `if __STUDIO_DEV__ then` bug in docs/templates/code (must check `~= false`).
       6. No unpinned `raw.githubusercontent.com/.../main/` downloads in scripts/.
-      7. Runs `node scripts/validate-plugin.mjs` automatically once present (Phase 2+).
+      7. No non-existent `System.IO.UTF8Encoding` type in docs/scripts (must use `System.Text.UTF8Encoding`).
+      8. Runs `node scripts/validate-plugin.mjs` automatically once present (Phase 2+).
+      9. Runs offline `starter-kit/` Luau checks (stylua --check, Lune unit tests, hot-loop audit) unless -SkipStarterKitLuau is passed.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch]$SkipStarterKitLuau
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -135,7 +139,24 @@ foreach ($sf in $scriptFiles) {
     }
 }
 
-# 7. Run plugin schema validator once Phase 2 creates it
+# 7. Ban non-existent System.IO.UTF8Encoding type across scripts/docs
+$CheckCount++
+$utf8TypeFiles = @($files | Where-Object {
+    $rel = $_.FullName.Substring($RepoRoot.Length + 1)
+    $ext = $_.Extension.ToLowerInvariant()
+    (($ext -in @('.ps1', '.md')) -and ($rel -ne 'scripts\check-repo.ps1'))
+})
+foreach ($uf in $utf8TypeFiles) {
+    $lines = [System.IO.File]::ReadAllLines($uf.FullName)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match 'System\.IO\.UTF8Encoding') {
+            $rel = $uf.FullName.Substring($RepoRoot.Length + 1)
+            Add-Failure "[utf8-type] ${rel}:$($i + 1): System.IO.UTF8Encoding does not exist in .NET; use System.Text.UTF8Encoding"
+        }
+    }
+}
+
+# 8. Run plugin schema validator once Phase 2 creates it
 $pluginValidator = Join-Path $RepoRoot 'scripts\validate-plugin.mjs'
 if (Test-Path -LiteralPath $pluginValidator) {
     $CheckCount++
@@ -149,6 +170,47 @@ if (Test-Path -LiteralPath $pluginValidator) {
     }
     if ($code -ne 0) {
         Add-Failure "[validate-plugin] exit ${code}: $($out -join ' | ')"
+    }
+}
+
+# 9. Run offline starter-kit Luau checks (stylua, Lune unit tests, hot-loop audit)
+$starterKitDir = Join-Path $RepoRoot 'starter-kit'
+if ((-not $SkipStarterKitLuau) -and (Test-Path -LiteralPath $starterKitDir)) {
+    $rokitBin = Join-Path $env:USERPROFILE '.rokit\bin'
+    if (Test-Path -LiteralPath $rokitBin) {
+        $env:PATH = "$rokitBin;$env:PATH"
+    }
+
+    $starterChecks = @(
+        @{ Name = 'starter-kit-stylua'; Exe = 'stylua'; Args = @('--check', 'src', 'tests') },
+        @{ Name = 'starter-kit-lune-tests'; Exe = 'lune'; Args = @('run', 'tests/unit/run.luau') },
+        @{ Name = 'starter-kit-hotloops'; Exe = 'lune'; Args = @('run', 'scripts/perf/audit_hotloops.luau') }
+    )
+
+    Push-Location $starterKitDir
+    try {
+        foreach ($sc in $starterChecks) {
+            $CheckCount++
+            $cmd = Get-Command $sc.Exe -ErrorAction SilentlyContinue
+            if ($null -eq $cmd) {
+                Add-Failure "[$($sc.Name)] Missing CLI '$($sc.Exe)' on PATH (run setup-workstation.ps1 or pass -SkipStarterKitLuau)"
+                continue
+            }
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $out = & $sc.Exe @($sc.Args) 2>&1
+                $code = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevPref
+            }
+            if ($code -ne 0) {
+                $detail = ($out | ForEach-Object { $_.ToString() }) -join ' | '
+                Add-Failure "[$($sc.Name)] exit ${code}: $detail"
+            }
+        }
+    } finally {
+        Pop-Location
     }
 }
 

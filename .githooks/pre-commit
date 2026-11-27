@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+set -eu
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-repo.ps1

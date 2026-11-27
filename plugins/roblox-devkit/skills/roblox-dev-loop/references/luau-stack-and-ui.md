@@ -10,8 +10,9 @@
 
 - **Blink IDL (`blink.blink`)**: Configure `Yield: Coroutine` and `TypesOutput` targeting `src/shared/Generated/Net/`. Commit generated `Client.luau`, `Server.luau`, and `Types.luau` to Git.
 - **Solver flag lock**: Always run `luau-lsp analyze` with `--flag:LuauSolverV2=false`. Phase 1 verified `--flag:LuauSolverV2=true` fails on `Vide.create("UIScale")`.
-- **String-literal union narrowing**: Return typed tables (`{ state: StateType, ... }`) rather than multi-return tuples, prefer `if`/`elseif` over dictionary lookups for union keys, and bind narrowed values to non-optional typed locals inside branches (`if x ~= nil` on `Union?` can widen to `string`).
-- **UTF-8 BOM hazard**: PowerShell 5.1 `Set-Content -Encoding UTF8` writes a BOM (`0xEF 0xBB 0xBF`) that breaks Lune and `luau-lsp`. Write text files with `[System.IO.UTF8Encoding]::new($false)`.
+- **String-literal union narrowing (`LuauSolverV2=false`)**: Explicitly annotate locals assigned from `if`/`elseif`/`else` string-literal branches (`local verdict: BudgetVerdict = if ... then "FAIL" else "PASS"` — unannotated branches widen to `string | string`). Return typed tables rather than multi-return tuples, prefer `if`/`elseif` over dictionary lookups for union keys, and bind narrowed values to non-optional typed locals inside `if x ~= nil` branches.
+- **Lune `0.11.1` & `frktest 0.0.4` tests**: Use `reporters/console_reporter` (`lune_console_reporter` is deprecated). Lune does not expose Roblox datatype globals (`Color3`, `Enum`, `UDim`) to `require`d modules; load Roblox-datatype modules like `Theme.luau` via `luau.load(fs.readFile(...), { environment = { Color3 = roblox.Color3, Enum = roblox.Enum, UDim = roblox.UDim } })`.
+- **UTF-8 BOM hazard**: PowerShell 5.1 `Set-Content -Encoding UTF8` writes a BOM (`0xEF 0xBB 0xBF`) that breaks Lune and `luau-lsp`. Write text files with `[System.Text.UTF8Encoding]::new($false)`.
 
 ## 3. Release-Only Darklua (`0.19.0`) & `__STUDIO_DEV__`
 

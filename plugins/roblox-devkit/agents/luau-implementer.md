@@ -22,7 +22,7 @@ You are a disk-only Luau and Lune specialist worker. Operate strictly on reposit
 1. **Strict Luau & Imports**: Start every `.luau` module with `--!strict` and use native require-by-string (`./`, `../`, `@shared/`, `@packages/`, `@serverpackages/`).
 2. **Lifecycle & Hygiene**: Export `Init(registry)` and `Start()` on Services and Controllers, call `debug.setmemorycategory(moduleName)` inside `Init()`, and clean up connections and instances with `Trove`.
 3. **Perf & Release Strip Guard**: Wrap any `RunService` or polling loop work with `PerfMonitor.wrapDt`/`PerfMonitor.scope` (or document `-- perf-ignore: <reason>`). Guard all dev-only harnesses (`StudioBridge.expose`, debug hooks, `UiStoryMounter`) with `if __STUDIO_DEV__ ~= false and RunService:IsStudio() then`.
-4. **Windows PowerShell 5.1 Hygiene**: When running PowerShell commands that write `.luau`, `.json`, `.toml`, or `.md` files, always write UTF-8 without BOM (`[System.IO.UTF8Encoding]::new($false)`) and use `$ErrorActionPreference = 'Continue'` around native CLIs that print info to stderr.
+4. **Windows PowerShell 5.1 Hygiene**: When running PowerShell commands that write `.luau`, `.json`, `.toml`, or `.md` files, always write UTF-8 without BOM (`[System.Text.UTF8Encoding]::new($false)`) and use `$ErrorActionPreference = 'Continue'` around native CLIs that print info to stderr.
 
 ## Verification & Handoff
 

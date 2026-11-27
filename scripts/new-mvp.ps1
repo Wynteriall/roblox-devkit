@@ -145,6 +145,12 @@ Push-Location $TargetDir
 try {
     if (-not $SkipGitInit) {
         Invoke-Step -Label 'git init' -Exe 'git' -Arguments @('init')
+        $hooksDir = Join-Path $TargetDir '.git\hooks'
+        if (-not (Test-Path -LiteralPath $hooksDir)) {
+            New-Item -ItemType Directory -Path $hooksDir -Force | Out-Null
+        }
+        $preCommit = "#!/usr/bin/env sh`nset -eu`npowershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1`n"
+        Write-Utf8NoBom -Path (Join-Path $hooksDir 'pre-commit') -Content $preCommit
     }
 
     if (-not $SkipVerify) {

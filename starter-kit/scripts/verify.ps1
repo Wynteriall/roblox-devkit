@@ -75,6 +75,55 @@ try {
         }
     }
 
+    # 2. Bare __STUDIO_DEV__ guard across src/ and tests/
+    $StepCount++
+    $luauGuardFiles = @($scanFiles | Where-Object {
+        $rel = $_.FullName.Substring($ProjectRoot.Length + 1)
+        $ext = $_.Extension.ToLowerInvariant()
+        (($ext -in @('.luau', '.lua')) -and ($rel -match '^(src|tests)\\') -and (-not ($rel -match '^(src\\shared\\Generated|tests\\vendor)\\')))
+    })
+    foreach ($lf in $luauGuardFiles) {
+        $lines = [System.IO.File]::ReadAllLines($lf.FullName)
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '\bif\s+__STUDIO_DEV__\s+then\b') {
+                $rel = $lf.FullName.Substring($ProjectRoot.Length + 1)
+                Fail-Step -Step 'studio-dev-guard' -Message "${rel}:$($i + 1): use 'if __STUDIO_DEV__ ~= false and RunService:IsStudio() then' so Studio dev does not evaluate falsy"
+            }
+        }
+    }
+
+    # 3. Antigravity plugin manifest link health check
+    $StepCount++
+    $pluginsManifestPath = Join-Path $ProjectRoot '.agents\plugins.json'
+    if (Test-Path -LiteralPath $pluginsManifestPath) {
+        try {
+            $manifest = [System.IO.File]::ReadAllText($pluginsManifestPath) | ConvertFrom-Json
+        } catch {
+            Fail-Step -Step 'plugins-link' -Message "Invalid JSON in .agents/plugins.json: $($_.Exception.Message)"
+        }
+        $entries = @()
+        if ($manifest -and $manifest.PSObject.Properties['entries']) {
+            $entries = @($manifest.entries)
+        }
+        if ($entries.Count -eq 0) {
+            Fail-Step -Step 'plugins-link' -Message '.agents/plugins.json has no entries'
+        }
+        foreach ($entry in $entries) {
+            $p = [string]$entry.path
+            if ([string]::IsNullOrWhiteSpace($p) -or (-not (Test-Path -LiteralPath $p))) {
+                Fail-Step -Step 'plugins-link' -Message ".agents/plugins.json path does not exist: '$p' (update to your local roblox-devkit/plugins path)"
+            }
+            if ($entry.PSObject.Properties['include_only'] -and $entry.include_only) {
+                foreach ($pluginName in @($entry.include_only)) {
+                    $pluginJsonPath = Join-Path (Join-Path $p ([string]$pluginName)) 'plugin.json'
+                    if (-not (Test-Path -LiteralPath $pluginJsonPath)) {
+                        Fail-Step -Step 'plugins-link' -Message "Plugin '$pluginName' missing manifest at $pluginJsonPath"
+                    }
+                }
+            }
+        }
+    }
+
     # 2. Blink IDL freshness check
     $StepCount++
     $blinkCfg = Join-Path $ProjectRoot 'blink.blink'

@@ -19,7 +19,7 @@
 
 - `[inputs.pbr]`: `bleed = false` (prevents tiling seam artifacts on opaque PBR textures).
 - `[inputs.ui]` / `[inputs.vfx]`: `bleed = true` (prevents dark halo fringes on alpha edges; note Roblox Particle flipbooks use `Enum.ParticleFlipbookLayout.Grid4x4` and `Enum.ParticleFlipbookMode.OneShot`).
-- `[inputs.audio]`: Mono `.ogg` Voronoi/Vorbis **Audio Sprites** (`48000 Hz`, `loudnorm`, `0.25s` silence gaps played via `AudioPlayer.PlaybackRegion`).
+- `[inputs.audio]`: Mono `.ogg` Vorbis **Audio Sprites** (`48000 Hz`, `loudnorm`, `0.25s` silence gaps played via `AudioPlayer.PlaybackRegion`).
 - `[inputs.animations]`: `.rbxm` `KeyframeSequence` assets upload via `asphalt sync cloud` (`asphalt sync studio` skips Models/Animations — use `AnimationClipProvider:RegisterAnimationClip` for zero-upload local Studio preview).
 - Use `asphalt sync studio` during local iteration; ask the user before running `asphalt sync cloud`.
 

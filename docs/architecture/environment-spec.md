@@ -302,7 +302,7 @@ starter-kit/
 
 - **PowerShell 5.1 safety rules**:
   - Wrap native CLIs (`wally`, `rojo`, `blink`, `selene`, `stylua`, `luau-lsp`, `lune`, `darklua`) with `$ErrorActionPreference = 'Continue'` + explicit `$LASTEXITCODE` checks because tools like `wally` write `[INFO ]` lines to `stderr`.
-  - Write any generated files using `[System.IO.UTF8Encoding]::new($false)` (never `Set-Content -Encoding UTF8`).
+  - Write any generated files using `[System.Text.UTF8Encoding]::new($false)` (never `Set-Content -Encoding UTF8`).
   - Emit a single terse `PASS` summary line on success, or only the failing step's diagnostics verbatim on failure.
 
 ---

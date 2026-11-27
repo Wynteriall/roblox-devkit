@@ -51,30 +51,47 @@ for _, filePath in ipairs(files) do
 	local content = fs.readFile(filePath)
 	local lines = string.split(string.gsub(content, "\r\n", "\n"), "\n")
 
-	local hasHotLoop = false
+	local hotLoopCount = 0
+	local instrumentedCount = 0
 	for _, line in ipairs(lines) do
 		if not isCommentLine(line) then
+			local hasIgnore = string.find(line, "%-%-%s*perf%-ignore:%s*%S+") ~= nil
+			if not hasIgnore then
+				if
+					string.find(line, "RunService%.RenderStepped")
+					or string.find(line, "RunService%.Heartbeat")
+					or string.find(line, "RunService%.Stepped")
+					or string.find(line, "RunService%.PreRender")
+					or string.find(line, "RunService%.PreAnimation")
+					or string.find(line, "RunService%.PreSimulation")
+					or string.find(line, "RunService%.PostSimulation")
+					or string.find(line, ":BindToRenderStep%(")
+				then
+					hotLoopCount += 1
+				end
+			end
 			if
-				string.find(line, "RunService%.RenderStepped")
-				or string.find(line, "RunService%.Heartbeat")
-				or string.find(line, "RunService%.Stepped")
-				or string.find(line, ":BindToRenderStep%(")
+				string.find(line, "PerfMonitor%.wrapDt")
+				or string.find(line, "PerfMonitor%.wrapNoArg")
+				or string.find(line, "PerfMonitor%.beginScope")
+				or string.find(line, "PerfMonitor%.scope")
 			then
-				hasHotLoop = true
-				break
+				instrumentedCount += 1
 			end
 		end
 	end
 
-	if hasHotLoop then
-		if not COVERAGE_EXEMPT[fileName] then
-			local hasPerfMonitor = string.find(content, "PerfMonitor%.wrapDt") ~= nil
-				or string.find(content, "PerfMonitor%.wrapNoArg") ~= nil
-				or string.find(content, "PerfMonitor%.beginScope") ~= nil
-				or string.find(content, "PerfMonitor%.scope") ~= nil
-			if not hasPerfMonitor then
-				table.insert(missingCoverage, filePath)
-			end
+	if hotLoopCount > 0 then
+		if not COVERAGE_EXEMPT[fileName] and instrumentedCount < hotLoopCount then
+			table.insert(
+				missingCoverage,
+				string.format(
+					"%s (%d/%d loops instrumented)",
+					filePath,
+					instrumentedCount,
+					hotLoopCount
+				)
+			)
 		end
 
 		for lineIdx, line in ipairs(lines) do

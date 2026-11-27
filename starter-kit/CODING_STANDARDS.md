@@ -16,13 +16,7 @@ Before adding new dependencies or custom systems, evaluate in order:
 - Every Service (`src/server/Services/`) and Controller (`src/client/Controllers/`) exports `Init(registry)` and `Start()`.
 - Call `debug.setmemorycategory(moduleName)` inside `Init()`.
 - Track connections, instances, and tasks with `Trove` so teardown is deterministic.
-- Wrap all Studio-only hooks (`StudioBridge.expose`, `PerfService`, `PerfController`, `UiStoryMounter`, debug triggers) with:
-  ```luau
-  if __STUDIO_DEV__ ~= false and RunService:IsStudio() then
-      ...
-  end
-  ```
-- Never omit `~= false` on `__STUDIO_DEV__` guards (a bare truthiness check evaluates falsy during Studio dev when Darklua has not run).
+- Wrap all Studio-only hooks (`StudioBridge.expose`, `PerfService`, `PerfController`, `UiStoryMounter`, debug triggers) with `if __STUDIO_DEV__ ~= false and RunService:IsStudio() then` (enforced automatically by `scripts/verify.ps1`).
 
 ## 3. UI & Vide 0.4.1 Seams
 
