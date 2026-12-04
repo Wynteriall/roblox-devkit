@@ -13,6 +13,38 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run repo guardrail and plugin validator
+      - name: Bootstrap pinned Rokit v1.2.0 and starter-kit toolchain
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-repo.ps1 -SkipStarterKitLuau
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $rokitZip = Join-Path $env:TEMP 'rokit-1.2.0-windows-x86_64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/rojo-rbx/rokit/releases/download/v1.2.0/rokit-1.2.0-windows-x86_64.zip' -OutFile $rokitZip -UseBasicParsing
+          $hash = (Get-FileHash -LiteralPath $rokitZip -Algorithm SHA256).Hash
+          if ($hash -ne 'F9BA1704014FF67D51E8005F605955C7C26D2429A5312A9419DC477FC310E96D') {
+            throw "Rokit SHA-256 mismatch: $hash"
+          }
+          $stage = Join-Path $env:TEMP 'rokit-stage'
+          Expand-Archive -LiteralPath $rokitZip -DestinationPath $stage -Force
+          $rokitExe = (Get-ChildItem -LiteralPath $stage -Filter 'rokit.exe' -Recurse | Select-Object -First 1).FullName
+          $ErrorActionPreference = 'Continue'
+          & $rokitExe self-install 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rokitBin = Join-Path $env:USERPROFILE '.rokit\bin'
+          Add-Content -Path $env:GITHUB_PATH -Value $rokitBin
+          $env:PATH = "$rokitBin;$env:PATH"
+          Push-Location starter-kit
+          try {
+            & rokit install --no-trust-check 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Run full repo guardrails and plugin validator
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-repo.ps1
+      - name: Run end-to-end starter-kit smoke suite
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-starter-kit.ps1 -Clean

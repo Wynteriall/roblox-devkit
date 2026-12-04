@@ -21,7 +21,7 @@ Consult [luau-stack-and-ui.md](./references/luau-stack-and-ui.md) for Wally/Blin
 
 1. After adding dependencies in `wally.toml`, run `powershell -ExecutionPolicy Bypass -File scripts/sync-packages.ps1`.
 2. Run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (auto-fixes none; checks BOM, Blink freshness, Rojo sourcemap, Selene, StyLua, `luau-lsp --flag:LuauSolverV2=false`, Frktest, hot-loops, and `.rbxl` audits).
-3. If formatting fails, run `stylua src tests` and re-run `scripts/verify.ps1` until it prints `PASS`.
+3. If formatting fails, run `stylua src tests scripts` and re-run `scripts/verify.ps1` until it prints `PASS`.
 
 ## 3. Sync & Pre-Playtest Studio Check
 

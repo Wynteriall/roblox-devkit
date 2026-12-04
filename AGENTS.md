@@ -3,6 +3,7 @@
 ## Wayfinding & Guardrails
 
 - **Live roots**: Devkit Plugin lives in `plugins/roblox-devkit/`, Starter Kit template in `starter-kit/`, and setup/scaffolder scripts in `scripts/`.
+- **Onboarding & scaffolding**: Read [README.md](README.md) when bootstrapping a fresh Windows 11 PC (`scripts/setup-workstation.ps1`, `scripts/setup-human-wizard.ps1`), scaffolding a new MVP (`scripts/new-mvp.ps1`), or relinking an existing MVP (`scripts/link-plugin.ps1`).
 - **Canonical architecture**: Read [docs/architecture/environment-spec.md](docs/architecture/environment-spec.md) for architectural decisions and deferred backlog; vocabulary lives in [GLOSSARY.md](GLOSSARY.md) and ADRs in `docs/adr/`. Consult [docs/phase1-verification-log.md](docs/phase1-verification-log.md) only for raw Phase 1 empirical measurements.
 - **Verification**: Run `powershell -ExecutionPolicy Bypass -File scripts/check-repo.ps1` after any repo edit, and `powershell -ExecutionPolicy Bypass -File scripts/test-starter-kit.ps1` after editing `starter-kit/` or `scripts/new-mvp.ps1`.
 

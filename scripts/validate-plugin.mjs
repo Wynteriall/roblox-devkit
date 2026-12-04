@@ -555,6 +555,39 @@ if (!fs.existsSync(safetyGatePath)) {
     "deny"
   );
   assertGate(
+    "asphalt sync cloud --dry-run chained with live force_ask",
+    {
+      hookEventName: "PreToolUse",
+      cwd: REPO_ROOT,
+      toolCall: { name: "run_command", args: { CommandLine: "asphalt sync cloud --dry-run; asphalt sync cloud" } },
+    },
+    "force_ask"
+  );
+  assertGate(
+    "write_to_file build.project.json Workspace deny",
+    {
+      hookEventName: "PreToolUse",
+      cwd: REPO_ROOT,
+      toolCall: {
+        name: "write_to_file",
+        args: { TargetFile: "build.project.json", CodeContent: '{"tree":{"Workspace":{"$path":"dist/world"}}}' },
+      },
+    },
+    "deny"
+  );
+  assertGate(
+    "replace_file_content default.project.json Workspace deny",
+    {
+      hookEventName: "PreToolUse",
+      cwd: REPO_ROOT,
+      toolCall: {
+        name: "replace_file_content",
+        args: { TargetFile: "default.project.json", ReplacementContent: '"Workspace": {}' },
+      },
+    },
+    "deny"
+  );
+  assertGate(
     "write_file default.project.json clean ask",
     {
       hookEventName: "PreToolUse",

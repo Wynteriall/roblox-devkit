@@ -10,8 +10,11 @@
       5. No bare `if __STUDIO_DEV__ then` bug in docs/templates/code (must check `~= false`).
       6. No unpinned `raw.githubusercontent.com/.../main/` downloads in scripts/.
       7. No non-existent `System.IO.UTF8Encoding` type in docs/scripts (must use `System.Text.UTF8Encoding`).
-      8. Runs `node scripts/validate-plugin.mjs` automatically once present (Phase 2+).
-      9. Runs offline `starter-kit/` Luau checks (stylua --check, Lune unit tests, hot-loop audit) unless -SkipStarterKitLuau is passed.
+      8. Valid Node syntax (`node --check`) on all *.mjs files.
+      9. Rokit tool version parity between starter-kit/rokit.toml and scripts/setup-workstation.ps1.
+     10. Rojo manifest parity + no "Workspace" mapping between starter-kit/default.project.json and build.project.json.
+     11. Runs `node scripts/validate-plugin.mjs` automatically once present (Phase 2+).
+     12. Runs offline `starter-kit/` Luau checks (stylua --check src tests scripts, Lune unit tests, hot-loop audit) unless -SkipStarterKitLuau is passed.
 #>
 [CmdletBinding()]
 param(
@@ -156,7 +159,85 @@ foreach ($uf in $utf8TypeFiles) {
     }
 }
 
-# 8. Run plugin schema validator once Phase 2 creates it
+# 8. Node syntax check on all *.mjs scripts
+$CheckCount++
+$mjsFiles = @($files | Where-Object { $_.Extension.ToLowerInvariant() -eq '.mjs' })
+foreach ($mf in $mjsFiles) {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & node --check $mf.FullName 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    if ($code -ne 0) {
+        $rel = $mf.FullName.Substring($RepoRoot.Length + 1)
+        Add-Failure "[mjs-syntax] ${rel}: $($out -join ' | ')"
+    }
+}
+
+# 9. Rokit tool version parity between starter-kit/rokit.toml and scripts/setup-workstation.ps1
+$rokitTomlPath = Join-Path $RepoRoot 'starter-kit\rokit.toml'
+$setupWsPath = Join-Path $RepoRoot 'scripts\setup-workstation.ps1'
+if ((Test-Path -LiteralPath $rokitTomlPath) -and (Test-Path -LiteralPath $setupWsPath)) {
+    $CheckCount++
+    $tomlTools = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($rokitTomlPath)) {
+        if ($line -match '^\s*([a-z0-9_-]+)\s*=\s*"([^"]+)"\s*$') {
+            $tomlTools[$Matches[1]] = $Matches[2]
+        }
+    }
+    $setupTools = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($setupWsPath)) {
+        if ($line -match "Alias\s*=\s*'([^']+)'\s*;\s*Spec\s*=\s*'([^']+)'") {
+            $setupTools[$Matches[1]] = $Matches[2]
+        }
+    }
+    if ($tomlTools.Count -eq 0 -or $setupTools.Count -eq 0) {
+        Add-Failure "[rokit-parity] Failed to parse tool specs from starter-kit/rokit.toml ($($tomlTools.Count)) or scripts/setup-workstation.ps1 ($($setupTools.Count))"
+    } else {
+        foreach ($k in $tomlTools.Keys) {
+            if (-not $setupTools.ContainsKey($k)) {
+                Add-Failure "[rokit-parity] Tool '$k' in starter-kit/rokit.toml is missing from scripts/setup-workstation.ps1"
+            } elseif ($setupTools[$k] -ne $tomlTools[$k]) {
+                Add-Failure "[rokit-parity] Tool '$k' version mismatch: rokit.toml=$($tomlTools[$k]) vs setup-workstation.ps1=$($setupTools[$k])"
+            }
+        }
+        foreach ($k in $setupTools.Keys) {
+            if (-not $tomlTools.ContainsKey($k)) {
+                Add-Failure "[rokit-parity] Tool '$k' in scripts/setup-workstation.ps1 is missing from starter-kit/rokit.toml"
+            }
+        }
+    }
+}
+
+# 10. Rojo manifest parity + no-Workspace guard (default.project.json vs build.project.json)
+$defaultProjPath = Join-Path $RepoRoot 'starter-kit\default.project.json'
+$buildProjPath = Join-Path $RepoRoot 'starter-kit\build.project.json'
+if ((Test-Path -LiteralPath $defaultProjPath) -and (Test-Path -LiteralPath $buildProjPath)) {
+    $CheckCount++
+    $defRaw = [System.IO.File]::ReadAllText($defaultProjPath)
+    $bldRaw = [System.IO.File]::ReadAllText($buildProjPath)
+    if ($defRaw -match '"Workspace"\s*:') {
+        Add-Failure '[rojo-manifest] starter-kit/default.project.json must not map "Workspace"'
+    }
+    if ($bldRaw -match '"Workspace"\s*:') {
+        Add-Failure '[rojo-manifest] starter-kit/build.project.json must not map "Workspace"'
+    }
+    try {
+        $defNormText = [regex]::Replace($defRaw, '"\$path"\s*:\s*"src/', '"$path": "dist/')
+        $defCanon = ($defNormText | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
+        $bldCanon = ($bldRaw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
+        if ($defCanon -ne $bldCanon) {
+            Add-Failure '[rojo-manifest] starter-kit/default.project.json and build.project.json drifted (must match modulo src/ -> dist/)'
+        }
+    } catch {
+        Add-Failure "[rojo-manifest] Failed to compare Rojo manifests: $($_.Exception.Message)"
+    }
+}
+
+# 11. Run plugin schema validator once Phase 2 creates it
 $pluginValidator = Join-Path $RepoRoot 'scripts\validate-plugin.mjs'
 if (Test-Path -LiteralPath $pluginValidator) {
     $CheckCount++
@@ -173,7 +254,7 @@ if (Test-Path -LiteralPath $pluginValidator) {
     }
 }
 
-# 9. Run offline starter-kit Luau checks (stylua, Lune unit tests, hot-loop audit)
+# 12. Run offline starter-kit Luau checks (stylua, Lune unit tests, hot-loop audit)
 $starterKitDir = Join-Path $RepoRoot 'starter-kit'
 if ((-not $SkipStarterKitLuau) -and (Test-Path -LiteralPath $starterKitDir)) {
     $rokitBin = Join-Path $env:USERPROFILE '.rokit\bin'
@@ -182,7 +263,7 @@ if ((-not $SkipStarterKitLuau) -and (Test-Path -LiteralPath $starterKitDir)) {
     }
 
     $starterChecks = @(
-        @{ Name = 'starter-kit-stylua'; Exe = 'stylua'; Args = @('--check', 'src', 'tests') },
+        @{ Name = 'starter-kit-stylua'; Exe = 'stylua'; Args = @('--check', 'src', 'tests', 'scripts') },
         @{ Name = 'starter-kit-lune-tests'; Exe = 'lune'; Args = @('run', 'tests/unit/run.luau') },
         @{ Name = 'starter-kit-hotloops'; Exe = 'lune'; Args = @('run', 'scripts/perf/audit_hotloops.luau') }
     )

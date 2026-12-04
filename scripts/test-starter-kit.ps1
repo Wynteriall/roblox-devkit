@@ -18,10 +18,15 @@ $ErrorActionPreference = 'Stop'
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $StarterKitDir = Join-Path $RepoRoot 'starter-kit'
-$PluginsDir = (Resolve-Path -LiteralPath (Join-Path $RepoRoot 'plugins')).Path.Replace('\', '/')
+$LinkPluginScript = Join-Path $RepoRoot 'scripts\link-plugin.ps1'
 $SmokeName = 'roblox-devkit-smoke'
 $SmokeDir = Join-Path $env:TEMP $SmokeName
 $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+
+$rokitBin = Join-Path $env:USERPROFILE '.rokit\bin'
+if (Test-Path -LiteralPath $rokitBin) {
+    $env:PATH = "$rokitBin;$env:PATH"
+}
 
 $PreservedDirs = @('.git', 'Packages', 'ServerPackages', 'dist', '.tools')
 $PreservedFiles = @('sourcemap.json', 'roblox.yml', 'wally.lock')
@@ -116,15 +121,11 @@ if (-not (Test-Path -LiteralPath $SmokeDir)) {
 
     Sync-StarterOverlay -Source $StarterKitDir -Dest $SmokeDir
 
-    $pluginsManifest = ([ordered]@{
-        entries = @(
-            [ordered]@{
-                path = $PluginsDir
-                include_only = @('roblox-devkit')
-            }
-        )
-    } | ConvertTo-Json -Depth 5) + "`n"
-    [System.IO.File]::WriteAllText((Join-Path $SmokeDir '.agents\plugins.json'), $pluginsManifest, $Utf8NoBom)
+    Invoke-Step -Label 'link-plugin.ps1' -Exe 'powershell' -Arguments @(
+        '-ExecutionPolicy', 'Bypass',
+        '-File', $LinkPluginScript,
+        '-ProjectDir', $SmokeDir
+    )
 
     foreach ($projName in @('default.project.json', 'build.project.json')) {
         $projPath = Join-Path $SmokeDir $projName

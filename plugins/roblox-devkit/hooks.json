@@ -2,7 +2,7 @@
   "safety-gate": {
     "PreToolUse": [
       {
-        "matcher": "call_mcp_tool|run_command|write_file|edit_file",
+        "matcher": "call_mcp_tool|run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",

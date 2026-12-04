@@ -160,22 +160,40 @@ try {
         }
     }
 
-    # 5. Rojo sourcemap
+    # 5. Rojo manifest parity + no-Workspace guard
+    $StepCount++
+    $defProjPath = Join-Path $ProjectRoot 'default.project.json'
+    $bldProjPath = Join-Path $ProjectRoot 'build.project.json'
+    if ((Test-Path -LiteralPath $defProjPath) -and (Test-Path -LiteralPath $bldProjPath)) {
+        $defRaw = [System.IO.File]::ReadAllText($defProjPath)
+        $bldRaw = [System.IO.File]::ReadAllText($bldProjPath)
+        if ($defRaw -match '"Workspace"\s*:' -or $bldRaw -match '"Workspace"\s*:') {
+            Fail-Step -Step 'rojo-manifest' -Message 'Keep "Workspace" out of default.project.json and build.project.json so Rojo never overwrites Studio world builds'
+        }
+        $defNormText = [regex]::Replace($defRaw, '"\$path"\s*:\s*"src/', '"$path": "dist/')
+        $defCanon = ($defNormText | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
+        $bldCanon = ($bldRaw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
+        if ($defCanon -ne $bldCanon) {
+            Fail-Step -Step 'rojo-manifest' -Message 'default.project.json and build.project.json drifted (must match modulo src/ -> dist/)'
+        }
+    }
+
+    # 6. Rojo sourcemap
     $StepCount++
     Invoke-GateCli -Step 'rojo-sourcemap' -Exe 'rojo' -Arguments @('sourcemap', 'default.project.json', '--output', 'sourcemap.json', '--include-non-scripts')
 
-    # 6. Selene lint
+    # 7. Selene lint
     $StepCount++
     if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'roblox.yml'))) {
         Fail-Step -Step 'selene' -Message 'Missing roblox.yml (run: powershell -ExecutionPolicy Bypass -File scripts/sync-packages.ps1)'
     }
     Invoke-GateCli -Step 'selene' -Exe 'selene' -Arguments @('src')
 
-    # 7. StyLua check
+    # 8. StyLua check
     $StepCount++
-    Invoke-GateCli -Step 'stylua' -Exe 'stylua' -Arguments @('--check', 'src', 'tests')
+    Invoke-GateCli -Step 'stylua' -Exe 'stylua' -Arguments @('--check', 'src', 'tests', 'scripts')
 
-    # 8. luau-lsp analyze (LuauSolverV2=false locked per Phase 1)
+    # 9. luau-lsp analyze (LuauSolverV2=false locked per Phase 1)
     $StepCount++
     $globalTypes = Join-Path $ProjectRoot '.tools\globalTypes.d.luau'
     if (-not (Test-Path -LiteralPath $globalTypes)) {
@@ -190,15 +208,15 @@ try {
         'src'
     )
 
-    # 9. Lune Frktest unit tests
+    # 10. Lune Frktest unit tests
     $StepCount++
     Invoke-GateCli -Step 'lune-tests' -Exe 'lune' -Arguments @('run', 'tests/unit/run.luau')
 
-    # 10. Hot-loop instrumentation & anti-pattern audit
+    # 11. Hot-loop instrumentation & anti-pattern audit
     $StepCount++
     Invoke-GateCli -Step 'audit-hotloops' -Exe 'lune' -Arguments @('run', 'scripts/perf/audit_hotloops.luau')
 
-    # 11. Offline .rbxl/.rbxm World Audit (runs automatically if snapshots exist)
+    # 12. Offline .rbxl/.rbxm World Audit (runs automatically if snapshots exist)
     $StepCount++
     Invoke-GateCli -Step 'audit-rbxl' -Exe 'lune' -Arguments @('run', 'scripts/perf/audit_rbxl.luau')
 

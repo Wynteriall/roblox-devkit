@@ -32,9 +32,10 @@ function resolveTargetPath(rawPath, workspaceCwd) {
   return baseDir ? path.resolve(baseDir, rawPath) : path.normalize(rawPath);
 }
 
-function isDefaultProjectJson(rawPath, workspaceCwd) {
+function isProtectedRojoManifest(rawPath, workspaceCwd) {
   const resolved = resolveTargetPath(rawPath, workspaceCwd);
-  return path.basename(resolved).toLowerCase() === "default.project.json";
+  const base = path.basename(resolved).toLowerCase();
+  return base === "default.project.json" || base === "build.project.json";
 }
 
 function hasWorkspaceMapping(text) {
@@ -61,6 +62,13 @@ const PAID_GEMINI_CLI_RE =
 
 const PAID_BLENDER_AI_TOOLS_RE =
   /^(generate_3d|generate_gaussian_world|hyper3d|meshy|rodin|tripo|sketchfab)$/i;
+
+function splitCommandSegments(cmd) {
+  return String(cmd ?? "")
+    .split(/(?:&&|\|\||;|\r?\n)+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+}
 
 function evaluateMcpTool(args) {
   const serverName = String(args.ServerName ?? "");
@@ -133,39 +141,67 @@ function evaluateRunCommand(args) {
     };
   }
 
-  if (/\basphalt\s+sync\s+cloud\b/i.test(cmd) && !/--dry-run\b/i.test(cmd)) {
-    return {
-      decision: "force_ask",
-      reason: "Confirm 'asphalt sync cloud': uploads assets and consumes Roblox Cloud quota.",
-    };
-  }
+  for (const segment of splitCommandSegments(cmd)) {
+    if (/\basphalt\s+sync\s+cloud\b/i.test(segment) && !/--dry-run\b/i.test(segment)) {
+      return {
+        decision: "force_ask",
+        reason: "Confirm 'asphalt sync cloud': uploads assets and consumes Roblox Cloud quota.",
+      };
+    }
 
-  if (/\bgit\s+push\b/i.test(cmd) && /(--force\b|--force-with-lease\b|(?:\s|^)-f\b)/.test(cmd)) {
-    return {
-      decision: "force_ask",
-      reason: "Confirm force git push: rewrites remote Git history.",
-    };
+    if (/\bgit\s+push\b/i.test(segment) && /(--force\b|--force-with-lease\b|(?:\s|^)-f\b)/.test(segment)) {
+      return {
+        decision: "force_ask",
+        reason: "Confirm force git push: rewrites remote Git history.",
+      };
+    }
   }
 
   return null;
+}
+
+function collectEditedTexts(toolName, args) {
+  const texts = [];
+  if (toolName === "write_file" || toolName === "write_to_file") {
+    texts.push(args.Content ?? args.CodeContent ?? "");
+  } else if (toolName === "edit_file" || toolName === "replace_file_content") {
+    texts.push(args.Replacement ?? args.ReplacementContent ?? "");
+  } else if (toolName === "multi_replace_file_content" && Array.isArray(args.ReplacementChunks)) {
+    for (const chunk of args.ReplacementChunks) {
+      if (chunk && typeof chunk === "object") {
+        texts.push(chunk.ReplacementContent ?? chunk.Replacement ?? "");
+      }
+    }
+  }
+  return texts;
 }
 
 function evaluateFileTool(toolName, args, workspaceCwd) {
-  const targetPath = args.Path ?? args.path ?? "";
-  if (!isDefaultProjectJson(targetPath, workspaceCwd)) {
+  const targetPath = args.Path ?? args.path ?? args.TargetFile ?? args.target_file ?? "";
+  if (!isProtectedRojoManifest(targetPath, workspaceCwd)) {
     return null;
   }
 
-  const text = toolName === "write_file" ? args.Content : args.Replacement;
-  if (hasWorkspaceMapping(text)) {
-    return {
-      decision: "deny",
-      reason: 'Blocked: Keep "Workspace" out of default.project.json so Rojo never overwrites Studio world builds.',
-    };
+  for (const text of collectEditedTexts(toolName, args)) {
+    if (hasWorkspaceMapping(text)) {
+      return {
+        decision: "deny",
+        reason:
+          'Blocked: Keep "Workspace" out of default.project.json and build.project.json so Rojo never overwrites Studio world builds.',
+      };
+    }
   }
 
   return null;
 }
+
+const FILE_MUTATION_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
 
 async function main() {
   const chunks = [];
@@ -196,7 +232,7 @@ async function main() {
     decision = evaluateMcpTool(args);
   } else if (toolName === "run_command") {
     decision = evaluateRunCommand(args);
-  } else if (toolName === "write_file" || toolName === "edit_file") {
+  } else if (FILE_MUTATION_TOOLS.has(toolName)) {
     decision = evaluateFileTool(toolName, args, workspaceCwd);
   }
 
