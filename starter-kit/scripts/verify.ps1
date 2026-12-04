@@ -136,6 +136,10 @@ try {
     New-Item -ItemType Directory -Path $blinkTemp -Force | Out-Null
     try {
         Copy-Item -LiteralPath $blinkCfg -Destination (Join-Path $blinkTemp 'blink.blink') -Force
+        $rokitManifest = Join-Path $ProjectRoot 'rokit.toml'
+        if (Test-Path -LiteralPath $rokitManifest) {
+            Copy-Item -LiteralPath $rokitManifest -Destination (Join-Path $blinkTemp 'rokit.toml') -Force
+        }
         Push-Location $blinkTemp
         try {
             Invoke-GateCli -Step 'blink-freshness' -Exe 'blink' -Arguments @('blink.blink', '--yes', '--quiet')
