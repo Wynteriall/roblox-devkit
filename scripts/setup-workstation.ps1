@@ -1,13 +1,18 @@
 <#
 .SYNOPSIS
-    Idempotent Windows 11 ($0) workstation toolchain installer and PATH auditor for roblox-devkit.
+    Idempotent Windows 11 ($0) fresh-device toolchain installer and PATH auditor for roblox-devkit.
 .DESCRIPTION
-    Enforces the Lean Kit Rule: by default installs/verifies ONLY the Core Toolchain:
-      1. Audits and unshadows ~/.local/bin/{rojo,lune}.exe so ~/.rokit/bin takes precedence.
-      2. Installs/verifies all 10 pinned Rokit tools globally (including locked Blink 0.18.9).
-      3. Installs Blender LTS 4.5 (via winget) and installs/enables the pinned ahujasid/blender-mcp addon
-         (never Roblox/roblox-blender-plugin).
-      4. Verifies core prerequisites on PATH (node, uv, uvx, ffmpeg, git, python, blender).
+    Bootstraps a brand-new Windows 11 machine (or audits an existing one) under the Lean Kit Rule:
+      0. Installs missing Core system prerequisites via winget (git, node, python, uv/uvx, ffmpeg)
+         unless -SkipPrereqInstall is passed, and rejects the Windows 11 Microsoft Store python stub.
+      1. Audits/unshadows ~/.local/bin/{rojo,lune}.exe so ~/.rokit/bin takes precedence and enables
+         this repo's .githooks/pre-commit guardrail when inside a Git checkout.
+      2. Bootstraps pinned Rokit v1.2.0 (SHA-256 verified) if absent, installs all 10 pinned Rokit
+         tools globally (including locked Blink 0.18.9), and installs the Rojo Studio plugin when
+         Roblox Studio is present.
+      3. Installs Blender LTS 4.5 (via winget) and installs/enables the pinned ahujasid/blender-mcp
+         addon (never Roblox/roblox-blender-plugin).
+      4. Verifies all Core prerequisites on PATH and checks Roblox Studio MCP readiness.
 
     Optional pillar kits are installed ONLY when explicitly requested:
       -WithPbrTools    Install portable Material Maker 1.8 (SHA-256 verified)
@@ -17,6 +22,7 @@
 #>
 [CmdletBinding()]
 param(
+    [switch]$SkipPrereqInstall,
     [switch]$SkipBlenderInstall,
     [switch]$WithPbrTools,
     [switch]$WithAudioTools,
@@ -36,6 +42,7 @@ if ($All) {
 }
 
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$RepoRoot = Split-Path -Parent $PSScriptRoot
 $ToolsRoot = Join-Path $env:LOCALAPPDATA 'roblox-devkit-tools'
 $DownloadsDir = Join-Path $ToolsRoot 'downloads'
 $UserHome = $env:USERPROFILE
@@ -44,6 +51,12 @@ $RokitBin = Join-Path $UserHome '.rokit\bin'
 $BackupDir = Join-Path $UserHome '.local\shadowed-backup'
 
 # Pinned release URLs and verified SHA-256 checksums
+$RokitVersion = '1.2.0'
+$RokitX64Url = "https://github.com/rojo-rbx/rokit/releases/download/v$RokitVersion/rokit-$RokitVersion-windows-x86_64.zip"
+$RokitX64Sha256 = 'F9BA1704014FF67D51E8005F605955C7C26D2429A5312A9419DC477FC310E96D'
+$RokitArm64Url = "https://github.com/rojo-rbx/rokit/releases/download/v$RokitVersion/rokit-$RokitVersion-windows-aarch64.zip"
+$RokitArm64Sha256 = 'AFF0E76E304FDC938CFFA5B7EE1E183A052ACAC541868B4271192F20C734282A'
+
 $BlenderMcpCommit = '7f31a4623cafac7441ba9b97e67a8787b9069ee2'
 $BlenderMcpAddonUrl = "https://raw.githubusercontent.com/ahujasid/blender-mcp/$BlenderMcpCommit/addon.py"
 $BlenderMcpAddonSha256 = '8F94E20BCE81CA83A0B422D931CC4271CC0740F60EEAC6BC812ED2B85CE9DDA4'
@@ -120,6 +133,18 @@ function Invoke-NativeChecked {
     }
 }
 
+function Refresh-SessionPath {
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if ([string]::IsNullOrWhiteSpace($machinePath)) {
+        $env:Path = if ($null -eq $userPath) { '' } else { $userPath }
+    } elseif ([string]::IsNullOrWhiteSpace($userPath)) {
+        $env:Path = $machinePath
+    } else {
+        $env:Path = "$machinePath;$userPath"
+    }
+}
+
 function Update-UserPath {
     param(
         [string[]]$EnsurePresent = @(),
@@ -173,12 +198,7 @@ function Update-UserPath {
     }
 
     # Refresh current session PATH matching standard Windows order (Machine first, then User)
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    if ([string]::IsNullOrWhiteSpace($machinePath)) {
-        $env:Path = $newUserPath
-    } else {
-        $env:Path = "$machinePath;$newUserPath"
-    }
+    Refresh-SessionPath
 }
 
 function Download-VerifiedFile {
@@ -217,6 +237,46 @@ function Download-VerifiedFile {
     }
 }
 
+function Find-RealPython {
+    $cmds = @(Get-Command 'python' -All -ErrorAction SilentlyContinue)
+    foreach ($cmd in $cmds) {
+        $src = $cmd.Source
+        if ([string]::IsNullOrWhiteSpace($src)) { continue }
+        # Reject the built-in Windows 11 Microsoft Store App Execution Alias stub
+        if ($src -match '\\Microsoft\\WindowsApps\\python(\d+(\.\d+)?)?\.exe$') { continue }
+        $ver = Invoke-NativeChecked -Exe $src -Arguments @('--version')
+        if ($ver.ExitCode -eq 0 -and (($ver.Output -join ' ') -match 'Python\s+\d+\.\d+')) {
+            return $src
+        }
+    }
+    return $null
+}
+
+function Install-WingetPackage {
+    param(
+        [string]$PackageId,
+        [string]$DisplayName
+    )
+    $wingetCmd = Get-Command 'winget' -ErrorAction SilentlyContinue
+    if (-not $wingetCmd) {
+        throw "winget is required to install $DisplayName ($PackageId). Install App Installer from Microsoft Store or install $DisplayName manually."
+    }
+    Write-Host "  Installing $DisplayName ($PackageId) via winget ..." -ForegroundColor DarkGray
+    $res = Invoke-NativeChecked -Exe 'winget' -Arguments @(
+        'install',
+        '--id', $PackageId,
+        '--exact',
+        '--silent',
+        '--accept-package-agreements',
+        '--accept-source-agreements'
+    )
+    # 0 = installed; -1978335189 (0x8A15002B) = already installed with no available upgrade
+    if ($res.ExitCode -ne 0 -and $res.ExitCode -ne -1978335189) {
+        throw "winget failed to install $PackageId (exit $($res.ExitCode)): $($res.Output -join ' ')"
+    }
+    Refresh-SessionPath
+}
+
 function Find-BlenderExe {
     $cmd = Get-Command 'blender' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd -and (Test-Path -LiteralPath $cmd.Source)) {
@@ -239,9 +299,83 @@ function Find-BlenderExe {
 }
 
 # ==============================================================================
-# 1. Audit and unshadow ~/.local/bin/{rojo,lune}.exe
+# 0. Bootstrap Missing Core System Prerequisites (git, node, python, uv, ffmpeg)
 # ==============================================================================
-Write-Section "1. PATH Hygiene & Unshadowing ~/.local/bin"
+Write-Section "0. Core System Prerequisites (git, node, python, uv, ffmpeg)"
+
+Refresh-SessionPath
+
+$prereqSpecs = @(
+    @{ Cmd = 'git';    WingetId = 'Git.Git';           Name = 'Git' },
+    @{ Cmd = 'node';   WingetId = 'OpenJS.NodeJS.LTS'; Name = 'Node.js LTS' },
+    @{ Cmd = 'python'; WingetId = 'Python.Python.3.12'; Name = 'Python 3.12' },
+    @{ Cmd = 'uv';     WingetId = 'astral-sh.uv';      Name = 'uv / uvx' },
+    @{ Cmd = 'ffmpeg'; WingetId = 'Gyan.FFmpeg';       Name = 'FFmpeg' }
+)
+
+foreach ($spec in $prereqSpecs) {
+    $resolved = $null
+    if ($spec.Cmd -eq 'python') {
+        $resolved = Find-RealPython
+    } else {
+        $found = Get-Command $spec.Cmd -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $resolved = $found.Source }
+    }
+
+    if ($resolved) {
+        Write-Ok "$($spec.Name) already present: $resolved"
+        continue
+    }
+
+    if ($SkipPrereqInstall) {
+        throw "Required prerequisite '$($spec.Cmd)' is missing (re-run without -SkipPrereqInstall or install $($spec.WingetId))."
+    }
+
+    Install-WingetPackage -PackageId $spec.WingetId -DisplayName $spec.Name
+
+    # Add common default install paths to User PATH if winget registered them only for future shells
+    $extraPaths = @()
+    if ($spec.Cmd -eq 'git' -and (Test-Path -LiteralPath 'C:\Program Files\Git\cmd')) {
+        $extraPaths += 'C:\Program Files\Git\cmd'
+    } elseif ($spec.Cmd -eq 'node' -and (Test-Path -LiteralPath 'C:\Program Files\nodejs')) {
+        $extraPaths += 'C:\Program Files\nodejs'
+    } elseif ($spec.Cmd -eq 'python') {
+        $pyBase = Join-Path $env:LOCALAPPDATA 'Programs\Python'
+        if (Test-Path -LiteralPath $pyBase) {
+            $pyDirs = @(Get-ChildItem -LiteralPath $pyBase -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+            if ($pyDirs.Count -gt 0) {
+                $extraPaths += $pyDirs[0].FullName
+                $pyScripts = Join-Path $pyDirs[0].FullName 'Scripts'
+                if (Test-Path -LiteralPath $pyScripts) { $extraPaths += $pyScripts }
+            }
+        }
+    } elseif ($spec.Cmd -eq 'uv') {
+        $wingetLinks = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+        if (Test-Path -LiteralPath $wingetLinks) { $extraPaths += $wingetLinks }
+    } elseif ($spec.Cmd -eq 'ffmpeg') {
+        $wingetLinks = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+        if (Test-Path -LiteralPath $wingetLinks) { $extraPaths += $wingetLinks }
+    }
+    if ($extraPaths.Count -gt 0) {
+        Update-UserPath -EnsurePresent $extraPaths
+    }
+
+    if ($spec.Cmd -eq 'python') {
+        $resolved = Find-RealPython
+    } else {
+        $found = Get-Command $spec.Cmd -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $resolved = $found.Source }
+    }
+    if (-not $resolved) {
+        throw "Installed $($spec.Name) ($($spec.WingetId)), but '$($spec.Cmd)' is still not discoverable on PATH. Open a new terminal and re-run setup-workstation.ps1."
+    }
+    Write-Ok "Installed $($spec.Name): $resolved"
+}
+
+# ==============================================================================
+# 1. Audit and unshadow ~/.local/bin/{rojo,lune}.exe + activate repo git hooks
+# ==============================================================================
+Write-Section "1. PATH Hygiene, Unshadowing ~/.local/bin & Repo Git Hooks"
 
 Ensure-Directory $ToolsRoot
 Ensure-Directory $DownloadsDir
@@ -261,14 +395,58 @@ foreach ($shadowName in @('rojo.exe', 'lune.exe')) {
 Update-UserPath -EnsurePresent @($RokitBin) -MustPrecedeEntry $RokitBin -BeforeEntry $LocalBin
 Write-Ok "User PATH ordered with $RokitBin ahead of $LocalBin (session PATH: Machine -> User)"
 
+$gitDirPath = Join-Path $RepoRoot '.git'
+$gitHooksDir = Join-Path $RepoRoot '.githooks'
+if ((Test-Path -LiteralPath $gitDirPath) -and (Test-Path -LiteralPath $gitHooksDir)) {
+    $hookCfg = Invoke-NativeChecked -Exe 'git' -Arguments @('-C', $RepoRoot, 'config', '--local', 'core.hooksPath', '.githooks')
+    if ($hookCfg.ExitCode -eq 0) {
+        Write-Ok "Configured repo git hooks (core.hooksPath = .githooks)"
+    } else {
+        Write-WarnLine "Could not configure core.hooksPath: $($hookCfg.Output -join ' ')"
+    }
+}
+
 # ==============================================================================
-# 2. Pinned Rokit Tools (Core -- all 10 tools including locked Blink 0.18.9)
+# 2. Pinned Rokit Bootstrap & Tools (Core -- all 10 tools + Rojo Studio plugin)
 # ==============================================================================
 Write-Section "2. Pinned Rokit Toolchain (Core)"
 
 $rokitCmd = Get-Command 'rokit' -ErrorAction SilentlyContinue
 if (-not $rokitCmd) {
-    throw "rokit is not installed or not on PATH ($RokitBin). Install Rokit first: https://github.com/rojo-rbx/rokit"
+    $arch = [string]$env:PROCESSOR_ARCHITECTURE
+    $isArm64 = $arch.Equals('ARM64', [System.StringComparison]::OrdinalIgnoreCase)
+    $rokitUrl = if ($isArm64) { $RokitArm64Url } else { $RokitX64Url }
+    $rokitSha = if ($isArm64) { $RokitArm64Sha256 } else { $RokitX64Sha256 }
+    $rokitArchLabel = if ($isArm64) { 'aarch64' } else { 'x86_64' }
+
+    $rokitZip = Join-Path $DownloadsDir "rokit-$RokitVersion-windows-$rokitArchLabel.zip"
+    Download-VerifiedFile -Url $rokitUrl -DestPath $rokitZip -ExpectedSha256 $rokitSha
+
+    $rokitStage = Join-Path $DownloadsDir "rokit-$RokitVersion-stage"
+    if (Test-Path -LiteralPath $rokitStage) {
+        Remove-Item -LiteralPath $rokitStage -Recurse -Force
+    }
+    Expand-Archive -LiteralPath $rokitZip -DestinationPath $rokitStage -Force
+    $stagedRokitExe = Get-ChildItem -LiteralPath $rokitStage -Filter 'rokit.exe' -Recurse | Select-Object -First 1
+    if (-not $stagedRokitExe) {
+        throw "rokit.exe not found inside $rokitZip"
+    }
+
+    Write-Host "  Bootstrapping Rokit v$RokitVersion (self-install) ..." -ForegroundColor DarkGray
+    $selfRes = Invoke-NativeChecked -Exe $stagedRokitExe.FullName -Arguments @('self-install')
+    Remove-Item -LiteralPath $rokitStage -Recurse -Force -ErrorAction SilentlyContinue
+    if ($selfRes.ExitCode -ne 0) {
+        throw "rokit self-install failed (exit $($selfRes.ExitCode)): $($selfRes.Output -join ' ')"
+    }
+
+    Update-UserPath -EnsurePresent @($RokitBin) -MustPrecedeEntry $RokitBin -BeforeEntry $LocalBin
+    $rokitCmd = Get-Command 'rokit' -ErrorAction SilentlyContinue
+    if (-not $rokitCmd) {
+        throw "Rokit installed but 'rokit' was not found on PATH ($RokitBin)."
+    }
+    Write-Ok "Installed Rokit v$RokitVersion ($($rokitCmd.Source))"
+} else {
+    Write-Ok "Rokit already installed: $($rokitCmd.Source)"
 }
 
 $rokitCoreTools = @(
@@ -329,6 +507,21 @@ foreach ($tool in $rokitCoreTools) {
 }
 Write-Ok "Verified all 10 Rokit shims resolve cleanly to $RokitBin"
 
+# Install Rojo Studio plugin automatically when Roblox Studio directory exists
+$robloxLocalDir = Join-Path $env:LOCALAPPDATA 'Roblox'
+if (Test-Path -LiteralPath $robloxLocalDir) {
+    $studioPluginsDir = Join-Path $robloxLocalDir 'Plugins'
+    Ensure-Directory $studioPluginsDir
+    $rojoPlugRes = Invoke-NativeChecked -Exe 'rojo' -Arguments @('plugin', 'install')
+    if ($rojoPlugRes.ExitCode -eq 0) {
+        Write-Ok "Rojo Studio plugin installed in $studioPluginsDir"
+    } else {
+        Write-WarnLine "Could not install Rojo Studio plugin automatically: $($rojoPlugRes.Output -join ' ')"
+    }
+} else {
+    Write-WarnLine "Roblox Studio not detected at $robloxLocalDir yet; install Roblox Studio and re-run setup-workstation.ps1 (or run 'rojo plugin install')."
+}
+
 # ==============================================================================
 # 3. Blender LTS + Pinned blender-mcp Addon (Core) + Opt-In Anim Addons
 # ==============================================================================
@@ -336,11 +529,7 @@ Write-Section "3. Blender LTS & Pinned Addons (No Roblox/roblox-blender-plugin)"
 
 $blenderExe = Find-BlenderExe
 if (-not $blenderExe -and -not $SkipBlenderInstall) {
-    Write-Host "  Installing Blender LTS 4.5 via winget ..." -ForegroundColor DarkGray
-    $res = Invoke-NativeChecked -Exe 'winget' -Arguments @('install', '--id', 'BlenderFoundation.Blender.LTS.4.5', '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements')
-    if ($res.ExitCode -ne 0) {
-        throw "winget failed to install BlenderFoundation.Blender.LTS.4.5 (exit $($res.ExitCode)): $($res.Output -join ' ')"
-    }
+    Install-WingetPackage -PackageId 'BlenderFoundation.Blender.LTS.4.5' -DisplayName 'Blender LTS 4.5'
     $blenderExe = Find-BlenderExe
 }
 
@@ -539,9 +728,9 @@ if ($WithAudioTools) {
 }
 
 # ==============================================================================
-# 5. Verify Core Prerequisites on PATH
+# 5. Verify Core Prerequisites on PATH & Roblox Studio MCP Readiness
 # ==============================================================================
-Write-Section "5. Verify Core Tools on PATH"
+Write-Section "5. Verify Core Tools on PATH & Studio MCP Readiness"
 
 $requiredCmds = New-Object System.Collections.Generic.List[string]
 foreach ($c in @('node', 'uv', 'uvx', 'ffmpeg', 'git', 'python', 'blender')) {
@@ -551,6 +740,14 @@ if ($WithPbrTools)   { $requiredCmds.Add('material_maker') }
 if ($WithAudioTools) { $requiredCmds.Add('rfxgen') }
 
 foreach ($cmdName in $requiredCmds) {
+    if ($cmdName -eq 'python') {
+        $realPy = Find-RealPython
+        if (-not $realPy) {
+            throw "Required tool 'python' is missing from PATH (only WindowsApps store stub or nothing found)."
+        }
+        Write-Ok "python => $realPy"
+        continue
+    }
     $found = Get-Command $cmdName -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $found) {
         throw "Required tool '$cmdName' is missing from PATH."
@@ -558,6 +755,14 @@ foreach ($cmdName in $requiredCmds) {
     Write-Ok "$cmdName => $($found.Source)"
 }
 
+$studioMcpBat = Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat'
+if (Test-Path -LiteralPath $studioMcpBat) {
+    Write-Ok "Roblox Studio MCP launcher found: $studioMcpBat"
+} else {
+    Write-WarnLine "Roblox Studio MCP launcher not found at $studioMcpBat yet. Complete Stage 1 of scripts/setup-human-wizard.ps1 after installing Roblox Studio."
+}
+
 Write-Section "Setup Complete"
 Write-Host "Workstation toolchain checks passed. Re-open terminals to pick up updated User PATH." -ForegroundColor Green
+Write-Host "Next step (one-time per device): powershell -ExecutionPolicy Bypass -File scripts/setup-human-wizard.ps1" -ForegroundColor Cyan
 exit 0

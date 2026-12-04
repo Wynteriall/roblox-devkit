@@ -23,6 +23,13 @@ if (Test-Path -LiteralPath $rokitBin) {
     $env:PATH = "$rokitBin;$env:PATH"
 }
 
+foreach ($requiredCli in @('selene', 'wally', 'rojo', 'wally-package-types')) {
+    if (-not (Get-Command $requiredCli -ErrorAction SilentlyContinue)) {
+        Write-Host "FAIL [prereq]: Required CLI '$requiredCli' not found on PATH. Run setup-workstation.ps1 from roblox-devkit and re-open your terminal." -ForegroundColor Red
+        exit 1
+    }
+}
+
 function Invoke-NativeStep {
     param(
         [string]$Label,
@@ -55,7 +62,7 @@ try {
         if (Test-Path -LiteralPath $tmpPath) {
             Remove-Item -LiteralPath $tmpPath -Force
         }
-        Invoke-WebRequest -Uri $GlobalTypesUrl -OutFile $tmpPath
+        Invoke-WebRequest -Uri $GlobalTypesUrl -OutFile $tmpPath -UseBasicParsing
         Move-Item -LiteralPath $tmpPath -Destination $GlobalTypesPath -Force
     }
 

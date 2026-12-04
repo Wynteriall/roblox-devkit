@@ -5,6 +5,7 @@ dist/
 sourcemap.json
 roblox.yml
 *.rbxl.lock
+.agents/plugins.json
 .env
 .env.*
 .DS_Store

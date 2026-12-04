@@ -111,7 +111,7 @@ try {
         foreach ($entry in $entries) {
             $p = [string]$entry.path
             if ([string]::IsNullOrWhiteSpace($p) -or (-not (Test-Path -LiteralPath $p))) {
-                Fail-Step -Step 'plugins-link' -Message ".agents/plugins.json path does not exist: '$p' (update to your local roblox-devkit/plugins path)"
+                Fail-Step -Step 'plugins-link' -Message ".agents/plugins.json path does not exist: '$p' (run <roblox-devkit>/scripts/link-plugin.ps1 -ProjectDir . to relink on this device)"
             }
             if ($entry.PSObject.Properties['include_only'] -and $entry.include_only) {
                 foreach ($pluginName in @($entry.include_only)) {
@@ -122,9 +122,11 @@ try {
                 }
             }
         }
+    } else {
+        Write-Host "[NOTE] .agents/plugins.json not found; run <roblox-devkit>/scripts/link-plugin.ps1 -ProjectDir . to link the Antigravity plugin on this device." -ForegroundColor Yellow
     }
 
-    # 2. Blink IDL freshness check
+    # 4. Blink IDL freshness check
     $StepCount++
     $blinkCfg = Join-Path $ProjectRoot 'blink.blink'
     if (-not (Test-Path -LiteralPath $blinkCfg)) {
@@ -158,22 +160,22 @@ try {
         }
     }
 
-    # 3. Rojo sourcemap
+    # 5. Rojo sourcemap
     $StepCount++
     Invoke-GateCli -Step 'rojo-sourcemap' -Exe 'rojo' -Arguments @('sourcemap', 'default.project.json', '--output', 'sourcemap.json', '--include-non-scripts')
 
-    # 4. Selene lint
+    # 6. Selene lint
     $StepCount++
     if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'roblox.yml'))) {
         Fail-Step -Step 'selene' -Message 'Missing roblox.yml (run: powershell -ExecutionPolicy Bypass -File scripts/sync-packages.ps1)'
     }
     Invoke-GateCli -Step 'selene' -Exe 'selene' -Arguments @('src')
 
-    # 5. StyLua check
+    # 7. StyLua check
     $StepCount++
     Invoke-GateCli -Step 'stylua' -Exe 'stylua' -Arguments @('--check', 'src', 'tests')
 
-    # 6. luau-lsp analyze (LuauSolverV2=false locked per Phase 1)
+    # 8. luau-lsp analyze (LuauSolverV2=false locked per Phase 1)
     $StepCount++
     $globalTypes = Join-Path $ProjectRoot '.tools\globalTypes.d.luau'
     if (-not (Test-Path -LiteralPath $globalTypes)) {
@@ -188,15 +190,15 @@ try {
         'src'
     )
 
-    # 7. Lune Frktest unit tests
+    # 9. Lune Frktest unit tests
     $StepCount++
     Invoke-GateCli -Step 'lune-tests' -Exe 'lune' -Arguments @('run', 'tests/unit/run.luau')
 
-    # 8. Hot-loop instrumentation & anti-pattern audit
+    # 10. Hot-loop instrumentation & anti-pattern audit
     $StepCount++
     Invoke-GateCli -Step 'audit-hotloops' -Exe 'lune' -Arguments @('run', 'scripts/perf/audit_hotloops.luau')
 
-    # 9. Offline .rbxl/.rbxm World Audit (runs automatically if snapshots exist)
+    # 11. Offline .rbxl/.rbxm World Audit (runs automatically if snapshots exist)
     $StepCount++
     Invoke-GateCli -Step 'audit-rbxl' -Exe 'lune' -Arguments @('run', 'scripts/perf/audit_rbxl.luau')
 

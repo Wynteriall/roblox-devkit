@@ -133,7 +133,7 @@ if (-not (Test-Path -LiteralPath $SmokeDir)) {
     }
 
     $wallyRaw = [System.IO.File]::ReadAllText($smokeWallyPath)
-    $wallyUpdated = [regex]::Replace($wallyRaw, 'name\s*=\s*"[^"]+"', "name = `"ivan/$SmokeName`"", 1)
+    $wallyUpdated = [regex]::Replace($wallyRaw, 'name\s*=\s*"[^"]+"', "name = `"devkit/$SmokeName`"", 1)
     [System.IO.File]::WriteAllText($smokeWallyPath, $wallyUpdated, $Utf8NoBom)
 
     if ($prevWally -ne $wallyUpdated) {
